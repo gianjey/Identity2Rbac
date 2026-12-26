@@ -16,6 +16,28 @@ namespace Identity2_Rbac.Controllers
     {
         private EntitiesRbac db = new EntitiesRbac();
 
+        // La tabella Articolo ha Titolo nvarchar(50) e Testo nvarchar(255), entrambi obbligatori:
+        // senza questo controllo un valore mancante o troppo lungo diventa un errore 500.
+        private void ValidaArticolo(Articolo articolo)
+        {
+            if (String.IsNullOrWhiteSpace(articolo.Titolo))
+            {
+                ModelState.AddModelError("Titolo", "Il titolo è obbligatorio.");
+            }
+            else if (articolo.Titolo.Length > 50)
+            {
+                ModelState.AddModelError("Titolo", "Il titolo può avere al massimo 50 caratteri.");
+            }
+            if (String.IsNullOrWhiteSpace(articolo.Testo))
+            {
+                ModelState.AddModelError("Testo", "Il testo è obbligatorio.");
+            }
+            else if (articolo.Testo.Length > 255)
+            {
+                ModelState.AddModelError("Testo", "Il testo può avere al massimo 255 caratteri.");
+            }
+        }
+
         // GET: Articolo
         [Authorize(Roles = "Admin,Articolo_Read")]
         public async Task<ActionResult> Index(string sortOrder, string currentFilter, string searchString, int? page)
@@ -94,8 +116,9 @@ namespace Identity2_Rbac.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Articolo_Create")]
-        public async Task<ActionResult> Create([Bind(Include = "id,Titolo,Testo")] Articolo articolo)
+        public async Task<ActionResult> Create([Bind(Include = "Titolo,Testo")] Articolo articolo)
         {
+            ValidaArticolo(articolo);
             if (ModelState.IsValid)
             {
                 db.Articolo.Add(articolo);
@@ -130,6 +153,11 @@ namespace Identity2_Rbac.Controllers
         [Authorize(Roles = "Articolo_Edit")]
         public async Task<ActionResult> Edit([Bind(Include = "id,Titolo,Testo")] Articolo articolo)
         {
+            if (!await db.Articolo.AnyAsync(a => a.id == articolo.id))
+            {
+                return HttpNotFound();
+            }
+            ValidaArticolo(articolo);
             if (ModelState.IsValid)
             {
                 db.Entry(articolo).State = EntityState.Modified;
@@ -162,6 +190,10 @@ namespace Identity2_Rbac.Controllers
         public async Task<ActionResult> DeleteConfirmed(int id)
         {
             Articolo articolo = await db.Articolo.FindAsync(id);
+            if (articolo == null)
+            {
+                return HttpNotFound();
+            }
             db.Articolo.Remove(articolo);
             await db.SaveChangesAsync();
             return RedirectToAction("Index");

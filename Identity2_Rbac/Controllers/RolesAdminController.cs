@@ -17,6 +17,19 @@ namespace Identity2_Rbac.Controllers
     [Authorize(Roles = "Admin")]
     public class RolesAdminController : Controller
     {
+        // Il privilegio che apre le pagine di amministrazione: il suo nome e' scritto negli
+        // attributi [Authorize], quindi non puo' essere rinominato ne' cancellato.
+        public const string AdminRoleName = "Admin";
+
+        private ApplicationGroupManager _groupManager;
+        public ApplicationGroupManager GroupManager
+        {
+            get
+            {
+                return _groupManager ?? (_groupManager = new ApplicationGroupManager());
+            }
+        }
+
         public RolesAdminController()
         {
         }
@@ -109,6 +122,10 @@ namespace Identity2_Rbac.Controllers
             if (id > 0)
             {
                 var role = await RoleManager.FindByIdAsync(id);
+                if (role == null)
+                {
+                    return HttpNotFound();
+                }
                 // Get the list of Users in this Role
                 var users = new List<ApplicationUser>();
 
@@ -139,20 +156,21 @@ namespace Identity2_Rbac.Controllers
         //
         // POST: /Roles/Create
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<ActionResult> Create(RoleViewModel roleViewModel)
         {
             if (ModelState.IsValid)
             {
-                var role = new ApplicationRole(roleViewModel.Name);
+                var role = new ApplicationRole(roleViewModel.Name.Trim());
                 var roleresult = await RoleManager.CreateAsync(role);
                 if (!roleresult.Succeeded)
                 {
                     ModelState.AddModelError("", roleresult.Errors.First());
-                    return View();
+                    return View(roleViewModel);
                 }
                 return RedirectToAction("Index");
             }
-            return View();
+            return View(roleViewModel);
         }
 
         //
@@ -182,11 +200,28 @@ namespace Identity2_Rbac.Controllers
             if (ModelState.IsValid)
             {
                 var role = await RoleManager.FindByIdAsync(roleModel.Id);
-                role.Name = roleModel.Name;
-                await RoleManager.UpdateAsync(role);
+                if (role == null)
+                {
+                    return HttpNotFound();
+                }
+                string newName = roleModel.Name.Trim();
+                if (role.Name == AdminRoleName && newName != AdminRoleName)
+                {
+                    ModelState.AddModelError("", "The " + AdminRoleName + " role cannot be renamed.");
+                    return View(roleModel);
+                }
+                string oldName = role.Name;
+                role.Name = newName;
+                var result = await RoleManager.UpdateAsync(role);
+                if (!result.Succeeded)
+                {
+                    role.Name = oldName;
+                    ModelState.AddModelError("", result.Errors.First());
+                    return View(roleModel);
+                }
                 return RedirectToAction("Index");
             }
-            return View();
+            return View(roleModel);
         }
 
         //
@@ -220,26 +255,29 @@ namespace Identity2_Rbac.Controllers
                     {
                         return HttpNotFound();
                     }
-                    IdentityResult result;
-                    if (deleteUser != null)
+                    if (role.Name == AdminRoleName)
                     {
-                        result = await RoleManager.DeleteAsync(role);
+                        ModelState.AddModelError("", "The " + AdminRoleName + " role cannot be deleted.");
+                        return View(role);
                     }
-                    else
-                    {
-                        result = await RoleManager.DeleteAsync(role);
-                    }
+
+                    // Remove the role from every group first: the group/role table has no
+                    // foreign key to the roles, so the rows would be left orphaned.
+                    await this.GroupManager.RemoveRoleFromGroupsAsync(role.Id);
+
+                    // The users lose the role through the cascade delete on AspNetUserRoles.
+                    IdentityResult result = await RoleManager.DeleteAsync(role);
                     if (!result.Succeeded)
                     {
                         ModelState.AddModelError("", result.Errors.First());
-                        return View();
+                        return View(role);
                     }
                     return RedirectToAction("Index");
                 }
 
                 return new HttpStatusCodeResult(HttpStatusCode.BadRequest);
             }
-            return View();
+            return View(await RoleManager.FindByIdAsync(id));
         }
     }
 }

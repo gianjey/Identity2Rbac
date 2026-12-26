@@ -140,6 +140,10 @@ namespace Identity2_Rbac.Controllers
             if (id > 0)
             {
                 var user = await UserManager.FindByIdAsync(id);
+                if (user == null)
+                {
+                    return HttpNotFound();
+                }
 
                 // Show the groups the user belongs to:
                 var userGroups = await this.GroupManager.GetUserGroupsAsync(id);
@@ -154,12 +158,13 @@ namespace Identity2_Rbac.Controllers
         {
             // Show a list of available groups:
             ViewBag.GroupsList = 
-                new SelectList(this.GroupManager.Groups, "Id", "Name");
+                new SelectList(this.GroupManager.Groups.ToList(), "Id", "Name");
             return View();
         }
 
 
         [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<ActionResult> Create(RegisterViewModel userViewModel,
             params int[] selectedGroups)
         {
@@ -186,10 +191,16 @@ namespace Identity2_Rbac.Controllers
                     }
                     return RedirectToAction("Index");
                 }
+                foreach (var error in adminresult.Errors)
+                {
+                    ModelState.AddModelError("", error);
+                }
             }
-            ViewBag.Groups = new SelectList(
-                await RoleManager.Roles.ToListAsync(), "Id", "Name");
-            return View();
+
+            // Something failed: show the form again (the view reads the groups from ViewBag.GroupsList)
+            ViewBag.GroupsList =
+                new SelectList(await this.GroupManager.Groups.ToListAsync(), "Id", "Name");
+            return View(userViewModel);
         }
 
 
@@ -204,7 +215,7 @@ namespace Identity2_Rbac.Controllers
                 }
 
                 // Display a list of available Groups:
-                var allGroups = this.GroupManager.Groups;
+                var allGroups = await this.GroupManager.Groups.ToListAsync();
                 var userGroups = await this.GroupManager.GetUserGroupsAsync(id);
 
                 var model = new EditUserViewModel()
@@ -237,6 +248,7 @@ namespace Identity2_Rbac.Controllers
             [Bind(Include = "Email,Id,Name,SurName")] EditUserViewModel editUser, 
             params int[] selectedGroups)
         {
+            selectedGroups = selectedGroups ?? new int[] { };
             if (ModelState.IsValid)
             {
                 var user = await UserManager.FindByIdAsync(editUser.Id);
@@ -246,19 +258,45 @@ namespace Identity2_Rbac.Controllers
                 }
 
                 // Update the User:
+                string oldUserName = user.UserName, oldEmail = user.Email, oldName = user.Name, oldSurName = user.SurName;
                 user.UserName = editUser.Email;
                 user.Email = editUser.Email;
                 user.Name = editUser.Name;
                 user.SurName = editUser.SurName;
-                await this.UserManager.UpdateAsync(user);
+                var result = await this.UserManager.UpdateAsync(user);
+                if (result.Succeeded)
+                {
+                    // Update the Groups:
+                    await this.GroupManager.SetUserGroupsAsync(user.Id, selectedGroups);
+                    return RedirectToAction("Index");
+                }
 
-                // Update the Groups:
-                selectedGroups = selectedGroups ?? new int[] { };
-                await this.GroupManager.SetUserGroupsAsync(user.Id, selectedGroups);
-                return RedirectToAction("Index");
+                // The rejected values must not stay on the tracked user
+                user.UserName = oldUserName;
+                user.Email = oldEmail;
+                user.Name = oldName;
+                user.SurName = oldSurName;
+                foreach (var error in result.Errors)
+                {
+                    ModelState.AddModelError("", error);
+                }
             }
-            ModelState.AddModelError("", "Something failed.");
-            return View();
+            else
+            {
+                ModelState.AddModelError("", "Something failed.");
+            }
+
+            // Show the form again with the groups that were selected
+            foreach (var group in await this.GroupManager.Groups.ToListAsync())
+            {
+                editUser.GroupsList.Add(new SelectListItem()
+                {
+                    Text = group.Name,
+                    Value = group.Id.ToString(),
+                    Selected = selectedGroups.Contains(group.Id)
+                });
+            }
+            return View(editUser);
         }
 
         public async Task<ActionResult> Delete(int id)
@@ -291,6 +329,13 @@ namespace Identity2_Rbac.Controllers
                         return HttpNotFound();
                     }
 
+                    // An administrator deleting his own account would be signed out for good
+                    if (user.Id == User.Identity.GetUserId<int>())
+                    {
+                        ModelState.AddModelError("", "You cannot delete your own account.");
+                        return View(user);
+                    }
+
                     // Remove all the User Group references:
                     await this.GroupManager.ClearUserGroupsAsync(id);
 
@@ -299,14 +344,14 @@ namespace Identity2_Rbac.Controllers
                     if (!result.Succeeded)
                     {
                         ModelState.AddModelError("", result.Errors.First());
-                        return View();
+                        return View(user);
                     }
                     return RedirectToAction("Index");
                 }
 
                 return new HttpStatusCodeResult(HttpStatusCode.BadRequest);
             }
-            return View();
+            return View(await UserManager.FindByIdAsync(id));
         }
     }
 }

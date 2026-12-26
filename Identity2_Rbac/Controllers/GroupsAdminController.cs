@@ -145,12 +145,16 @@ namespace Identity2_Rbac.Controllers
 
                     // Add the roles selected:
                     await this.GroupManager.SetGroupRolesAsync(applicationgroup.Id, selectedRoles);
+                    return RedirectToAction("Index");
                 }
-                return RedirectToAction("Index");
+                foreach (var error in result.Errors)
+                {
+                    ModelState.AddModelError("", error);
+                }
             }
 
-            // Otherwise, start over:
-            ViewBag.RoleId = new SelectList(
+            // Otherwise, start over (the view reads the roles from ViewBag.RolesList):
+            ViewBag.RolesList = new SelectList(
                 this.RoleManager.Roles.ToList(), "Id", "Name");
             return View(applicationgroup);
         }
@@ -205,15 +209,32 @@ namespace Identity2_Rbac.Controllers
             {
                 return HttpNotFound();
             }
+            selectedRoles = selectedRoles ?? new string[] { };
             if (ModelState.IsValid)
             {
                 group.Name = model.Name;
                 group.Description = model.Description;
-                await this.GroupManager.UpdateGroupAsync(group);
+                var result = await this.GroupManager.UpdateGroupAsync(group);
+                if (result.Succeeded)
+                {
+                    await this.GroupManager.SetGroupRolesAsync(group.Id, selectedRoles);
+                    return RedirectToAction("Index");
+                }
+                foreach (var error in result.Errors)
+                {
+                    ModelState.AddModelError("", error);
+                }
+            }
 
-                selectedRoles = selectedRoles ?? new string[] { };
-                await this.GroupManager.SetGroupRolesAsync(group.Id, selectedRoles);
-                return RedirectToAction("Index");
+            // Something failed: show the form again with the roles the user had selected
+            foreach (var role in await this.RoleManager.Roles.ToListAsync())
+            {
+                model.RolesList.Add(new SelectListItem()
+                {
+                    Text = role.Name,
+                    Value = role.Id.ToString(),
+                    Selected = selectedRoles.Contains(role.Name)
+                });
             }
             return View(model);
         }
@@ -243,6 +264,10 @@ namespace Identity2_Rbac.Controllers
             if (id > 0)
             {
                 ApplicationGroup applicationgroup = await this.GroupManager.FindByIdAsync(id);
+                if (applicationgroup == null)
+                {
+                    return HttpNotFound();
+                }
                 await this.GroupManager.DeleteGroupAsync(id);
                 return RedirectToAction("Index");    
             }

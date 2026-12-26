@@ -71,9 +71,9 @@ namespace Identity2_Rbac.Controllers
                 return View(model);
             }
 
-            // This doen't count login failures towards lockout only two factor authentication
-            // To enable password failures to trigger lockout, change to shouldLockout: true
-            var result = await SignInManager.PasswordSignInAsync(model.Email, model.Password, model.RememberMe, shouldLockout: false);
+            // Le password sbagliate contano per il blocco dell'utente configurato in ApplicationUserManager
+            // (5 tentativi, 5 minuti); vale solo per gli utenti con LockoutEnabled.
+            var result = await SignInManager.PasswordSignInAsync(model.Email, model.Password, model.RememberMe, shouldLockout: true);
             switch (result)
             {
                 case SignInStatus.Success:
@@ -157,7 +157,7 @@ namespace Identity2_Rbac.Controllers
                     var code = await UserManager.GenerateEmailConfirmationTokenAsync(user.Id);
                     var callbackUrl = Url.Action("ConfirmEmail", "Account", new { userId = user.Id, code = code }, protocol: Request.Url.Scheme);
                     await UserManager.SendEmailAsync(user.Id, "Confirm your account", "Please confirm your account by clicking this link: <a href=\"" + callbackUrl + "\">link</a>");
-                    ViewBag.Link = callbackUrl;
+                    ViewBag.Link = DemoLink(callbackUrl);
                     return View("DisplayEmail");
                 }
                 AddErrors(result);
@@ -165,6 +165,14 @@ namespace Identity2_Rbac.Controllers
 
             // If we got this far, something failed, redisplay form
             return View(model);
+        }
+
+        // Il link di conferma o di cambio password va solo nell'email. Mostrarlo nella pagina, come
+        // faceva il progetto di esempio, permette a chiunque di cambiare la password di un altro
+        // utente: lo si fa soltanto in sviluppo, cioe' senza posta configurata e dal computer locale.
+        private string DemoLink(string callbackUrl)
+        {
+            return !EmailService.IsConfigured && Request.IsLocal ? callbackUrl : null;
         }
 
         //
@@ -224,7 +232,7 @@ namespace Identity2_Rbac.Controllers
                 var code = await UserManager.GeneratePasswordResetTokenAsync(user.Id);
                 var callbackUrl = Url.Action("ResetPassword", "Account", new { userId = user.Id, code = code }, protocol: Request.Url.Scheme);
                 await UserManager.SendEmailAsync(user.Id, "Reset Password", "Please reset your password by clicking here: <a href=\"" + callbackUrl + "\">link</a>");
-                ViewBag.Link = callbackUrl;
+                ViewBag.Link = DemoLink(callbackUrl);
                 return View("ForgotPasswordConfirmation");
             }
 

@@ -13,6 +13,8 @@ using System.Web;
 using Identity2_Rbac.Models;
 using System.Net.Mail;
 using System.Net;
+using System.Net.Configuration;
+using System.Configuration;
 
 namespace Identity2_Rbac.Models
 {
@@ -86,29 +88,38 @@ namespace Identity2_Rbac.Models
 
     public class EmailService : IIdentityMessageService
     {
-        public Task SendAsync(IdentityMessage message)
+        // Il server SMTP, le credenziali e il mittente si configurano in Web.config,
+        // nella sezione <system.net><mailSettings><smtp>: nel codice non ci sono password.
+        public static bool IsConfigured
         {
-            // Plug in your email service here to send an email.
-            var client = new SmtpClient
+            get
             {
-                Host = "mail.feria.it",
-                Port = 25,
-                Credentials = new NetworkCredential("info@feria.it", "_F3r1a0362"),
-                EnableSsl = false,
-            };
+                var smtp = ConfigurationManager.GetSection("system.net/mailSettings/smtp") as SmtpSection;
+                return smtp != null
+                    && !String.IsNullOrEmpty(smtp.From)
+                    && (smtp.DeliveryMethod != SmtpDeliveryMethod.Network || !String.IsNullOrEmpty(smtp.Network.Host));
+            }
+        }
 
-            var @from = new MailAddress("info@feria.it", "Admin AspNetIdentity2GRoupPermissions");
-            var to = new MailAddress(message.Destination);
-
-            var mail = new MailMessage(@from, to)
+        public async Task SendAsync(IdentityMessage message)
+        {
+            if (!IsConfigured)
             {
-                Subject = message.Subject,
-                Body = message.Body,
-                IsBodyHtml = true,
-            };
+                // Senza configurazione la posta non parte. Solo in sviluppo (richieste dal computer
+                // locale) AccountController mostra il link direttamente nella pagina.
+                System.Diagnostics.Trace.TraceWarning("EmailService: SMTP non configurato, messaggio per {0} non inviato.", message.Destination);
+                return;
+            }
 
-            client.Send(mail);
-            return Task.FromResult(0);
+            using (var client = new SmtpClient())
+            using (var mail = new MailMessage())
+            {
+                mail.To.Add(new MailAddress(message.Destination));
+                mail.Subject = message.Subject;
+                mail.Body = message.Body;
+                mail.IsBodyHtml = true;
+                await client.SendMailAsync(mail);
+            }
         }
     }
 
@@ -162,6 +173,27 @@ namespace Identity2_Rbac.Models
             groupManager.CreateGroup(newGroup);
             groupManager.SetUserGroups(user.Id, new int[] { newGroup.Id });
             groupManager.SetGroupRoles(newGroup.Id, new string[] { role.Name });
+
+            // Esempio di utilizzo: la tabella Articolo (letta da EntitiesRbac, che e' database-first
+            // e quindi non la crea da solo), i suoi quattro privilegi e il gruppo "Users" che li possiede.
+            db.Database.ExecuteSqlCommand(
+                @"IF OBJECT_ID(N'dbo.Articolo') IS NULL
+                  CREATE TABLE dbo.Articolo (
+                      id int IDENTITY(1,1) NOT NULL CONSTRAINT PK_Articolo PRIMARY KEY,
+                      Titolo nvarchar(50) NOT NULL,
+                      Testo nvarchar(255) NOT NULL)");
+
+            string[] articoloRoles = { "Articolo_Create", "Articolo_Read", "Articolo_Edit", "Articolo_Delete" };
+            foreach (string articoloRole in articoloRoles)
+            {
+                if (roleManager.FindByName(articoloRole) == null)
+                {
+                    roleManager.Create(new ApplicationRole(articoloRole));
+                }
+            }
+            var usersGroup = new ApplicationGroup("Users", "Users");
+            groupManager.CreateGroup(usersGroup);
+            groupManager.SetGroupRoles(usersGroup.Id, articoloRoles);
         }
     }
 

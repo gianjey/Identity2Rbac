@@ -38,8 +38,35 @@ namespace Identity2_Rbac.Models
         }
 
 
+        // Il nome del gruppo e' obbligatorio e non puo' essere usato da un altro gruppo.
+        private IdentityResult ValidateGroup(ApplicationGroup group)
+        {
+            if (group == null)
+            {
+                throw new ArgumentNullException("group");
+            }
+            if (String.IsNullOrWhiteSpace(group.Name))
+            {
+                return IdentityResult.Failed("The group name is required.");
+            }
+            group.Name = group.Name.Trim();
+            string name = group.Name;
+            int id = group.Id;
+            if (_groupStore.Groups.Any(g => g.Name == name && g.Id != id))
+            {
+                return IdentityResult.Failed("Group name " + name + " is already taken.");
+            }
+            return IdentityResult.Success;
+        }
+
+
         public async Task<IdentityResult> CreateGroupAsync(ApplicationGroup group)
         {
+            var validation = this.ValidateGroup(group);
+            if (!validation.Succeeded)
+            {
+                return validation;
+            }
             await _groupStore.CreateAsync(group);
             return IdentityResult.Success;
         }
@@ -47,7 +74,27 @@ namespace Identity2_Rbac.Models
 
         public IdentityResult CreateGroup(ApplicationGroup group)
         {
+            var validation = this.ValidateGroup(group);
+            if (!validation.Succeeded)
+            {
+                return validation;
+            }
             _groupStore.Create(group);
+            return IdentityResult.Success;
+        }
+
+
+        // Toglie un privilegio da tutti i gruppi: va chiamato prima di cancellare il privilegio,
+        // perche' la tabella ApplicationGroupRoles non ha una chiave esterna verso AspNetRoles
+        // e altrimenti resterebbero righe orfane.
+        public async Task<IdentityResult> RemoveRoleFromGroupsAsync(int roleId)
+        {
+            var links = _db.Set<ApplicationGroupRole>();
+            foreach (var link in await links.Where(gr => gr.ApplicationRoleId == roleId).ToListAsync())
+            {
+                links.Remove(link);
+            }
+            await _db.SaveChangesAsync();
             return IdentityResult.Success;
         }
 
@@ -56,11 +103,16 @@ namespace Identity2_Rbac.Models
         {
             // Clear all the roles associated with this group:
             var thisGroup = this.FindById(groupId);
+            if (thisGroup == null)
+            {
+                return IdentityResult.Failed("Group not found.");
+            }
+            roleNames = roleNames ?? new string[] { };
             thisGroup.ApplicationRoles.Clear();
             _db.SaveChanges();
 
             // Add the new roles passed in:
-            var newRoles = _roleManager.Roles.Where(r => roleNames.Any(n => n == r.Name));
+            var newRoles = _roleManager.Roles.Where(r => roleNames.Contains(r.Name)).ToList();
             foreach(var role in newRoles)
             {
                 thisGroup.ApplicationRoles.Add(new ApplicationGroupRole { ApplicationGroupId = groupId, ApplicationRoleId = role.Id });
@@ -68,7 +120,7 @@ namespace Identity2_Rbac.Models
             _db.SaveChanges();
 
             // Reset the roles for all affected users:
-            foreach(var groupUser in thisGroup.ApplicationUsers)
+            foreach(var groupUser in thisGroup.ApplicationUsers.ToList())
             {
                 this.RefreshUserGroupRoles(groupUser.ApplicationUserId);
             }
@@ -80,11 +132,16 @@ namespace Identity2_Rbac.Models
         {
             // Clear all the roles associated with this group:
             var thisGroup = await this.FindByIdAsync(groupId);
+            if (thisGroup == null)
+            {
+                return IdentityResult.Failed("Group not found.");
+            }
+            roleNames = roleNames ?? new string[] { };
             thisGroup.ApplicationRoles.Clear();
             await _db.SaveChangesAsync();
 
             // Add the new roles passed in:
-            var newRoles = _roleManager.Roles.Where(r => roleNames.Any(n => n == r.Name));
+            var newRoles = await _roleManager.Roles.Where(r => roleNames.Contains(r.Name)).ToListAsync();
             foreach (var role in newRoles)
             {
                 thisGroup.ApplicationRoles.Add(new ApplicationGroupRole { ApplicationGroupId = groupId, ApplicationRoleId = role.Id });
@@ -92,7 +149,7 @@ namespace Identity2_Rbac.Models
             await _db.SaveChangesAsync();
 
             // Reset the roles for all affected users:
-            foreach (var groupUser in thisGroup.ApplicationUsers)
+            foreach (var groupUser in thisGroup.ApplicationUsers.ToList())
             {
                 await this.RefreshUserGroupRolesAsync(groupUser.ApplicationUserId);
             }
@@ -112,9 +169,13 @@ namespace Identity2_Rbac.Models
             await _db.SaveChangesAsync();
 
             // Add the user to the new groups:
-            foreach (int groupId in groupIds)
+            foreach (int groupId in (groupIds ?? new int[] { }).Distinct())
             {
                 var newGroup = await this.FindByIdAsync(groupId);
+                if (newGroup == null)
+                {
+                    continue;
+                }
                 newGroup.ApplicationUsers.Add(new ApplicationUserGroup { ApplicationUserId = userId, ApplicationGroupId = groupId });
             }
             await _db.SaveChangesAsync();
@@ -136,9 +197,13 @@ namespace Identity2_Rbac.Models
             _db.SaveChanges();
 
             // Add the user to the new groups:
-            foreach (int groupId in groupIds)
+            foreach (int groupId in (groupIds ?? new int[] { }).Distinct())
             {
                 var newGroup = this.FindById(groupId);
+                if (newGroup == null)
+                {
+                    continue;
+                }
                 newGroup.ApplicationUsers.Add(new ApplicationUserGroup { ApplicationUserId = userId, ApplicationGroupId = groupId });
             }
             _db.SaveChanges();
@@ -159,7 +224,11 @@ namespace Identity2_Rbac.Models
             var oldUserRoles = _userManager.GetRoles(userId);
             if(oldUserRoles.Count > 0)
             {
-                _userManager.RemoveFromRoles(userId, oldUserRoles.ToArray());
+                var removed = _userManager.RemoveFromRoles(userId, oldUserRoles.ToArray());
+                if (!removed.Succeeded)
+                {
+                    return removed;
+                }
             }
 
             // Find teh roles this user is entitled to from group membership:
@@ -171,9 +240,11 @@ namespace Identity2_Rbac.Models
             var roleNames = addTheseRoles.Select(n => n.Name).ToArray();
 
             // Add the user to the proper roles
-            _userManager.AddToRoles(userId, roleNames);
-
-            return IdentityResult.Success;
+            if (roleNames.Length == 0)
+            {
+                return IdentityResult.Success;
+            }
+            return _userManager.AddToRoles(userId, roleNames);
         }
 
 
@@ -188,7 +259,11 @@ namespace Identity2_Rbac.Models
             var oldUserRoles = await _userManager.GetRolesAsync(userId);
             if (oldUserRoles.Count > 0)
             {
-                await _userManager.RemoveFromRolesAsync(userId, oldUserRoles.ToArray());
+                var removed = await _userManager.RemoveFromRolesAsync(userId, oldUserRoles.ToArray());
+                if (!removed.Succeeded)
+                {
+                    return removed;
+                }
             }
 
             // Find the roles this user is entitled to from group membership:
@@ -200,9 +275,11 @@ namespace Identity2_Rbac.Models
             var roleNames = addTheseRoles.Select(n => n.Name).ToArray();
 
             // Add the user to the proper roles
-            await _userManager.AddToRolesAsync(userId, roleNames);
-
-            return IdentityResult.Success;
+            if (roleNames.Length == 0)
+            {
+                return IdentityResult.Success;
+            }
+            return await _userManager.AddToRolesAsync(userId, roleNames);
         }
 
 
@@ -211,7 +288,7 @@ namespace Identity2_Rbac.Models
             var group = await this.FindByIdAsync(groupId);
             if (group == null)
             {
-                throw new ArgumentNullException("User");
+                return IdentityResult.Failed("Group not found.");
             }
 
             var currentGroupMembers = (await this.GetGroupUsersAsync(groupId)).ToList();
@@ -240,7 +317,7 @@ namespace Identity2_Rbac.Models
             var group = this.FindById(groupId);
             if(group == null)
             {
-                throw new ArgumentNullException("User");
+                return IdentityResult.Failed("Group not found.");
             }
 
             var currentGroupMembers = this.GetGroupUsers(groupId).ToList();
@@ -266,8 +343,15 @@ namespace Identity2_Rbac.Models
 
         public async Task<IdentityResult> UpdateGroupAsync(ApplicationGroup group)
         {
+            var validation = this.ValidateGroup(group);
+            if (!validation.Succeeded)
+            {
+                // Le modifiche rifiutate non devono restare nel contesto
+                await _db.Entry(group).ReloadAsync();
+                return validation;
+            }
             await _groupStore.UpdateAsync(group);
-            foreach (var groupUser in group.ApplicationUsers)
+            foreach (var groupUser in group.ApplicationUsers.ToList())
             {
                 await this.RefreshUserGroupRolesAsync(groupUser.ApplicationUserId);
             }
@@ -277,8 +361,15 @@ namespace Identity2_Rbac.Models
 
         public IdentityResult UpdateGroup(ApplicationGroup group)
         {
+            var validation = this.ValidateGroup(group);
+            if (!validation.Succeeded)
+            {
+                // Le modifiche rifiutate non devono restare nel contesto
+                _db.Entry(group).Reload();
+                return validation;
+            }
             _groupStore.Update(group);
-            foreach(var groupUser in group.ApplicationUsers)
+            foreach(var groupUser in group.ApplicationUsers.ToList())
             {
                 this.RefreshUserGroupRoles(groupUser.ApplicationUserId);
             }
@@ -317,6 +408,10 @@ namespace Identity2_Rbac.Models
         public async Task<IEnumerable<ApplicationRole>> GetGroupRolesAsync(int groupId)
         {
             var grp = await _db.ApplicationGroups.FirstOrDefaultAsync(g => g.Id == groupId);
+            if (grp == null)
+            {
+                return new List<ApplicationRole>();
+            }
             var roles = await _roleManager.Roles.ToListAsync();
             var groupRoles = (from r in roles
                               where grp.ApplicationRoles.Any(ap => ap.ApplicationRoleId == r.Id)
@@ -327,10 +422,14 @@ namespace Identity2_Rbac.Models
         public IEnumerable<ApplicationRole> GetGroupRoles(int groupId)
         {
             var grp = _db.ApplicationGroups.FirstOrDefault(g => g.Id == groupId);
+            if (grp == null)
+            {
+                return new List<ApplicationRole>();
+            }
             var roles = _roleManager.Roles.ToList();
-            var groupRoles = from r in roles
-                             where grp.ApplicationRoles.Any(ap => ap.ApplicationRoleId == r.Id)
-                             select r;
+            var groupRoles = (from r in roles
+                              where grp.ApplicationRoles.Any(ap => ap.ApplicationRoleId == r.Id)
+                              select r).ToList();
             return groupRoles;
         }
 
@@ -341,7 +440,10 @@ namespace Identity2_Rbac.Models
             foreach (var groupUser in group.ApplicationUsers)
             {
                 var user = _db.Users.Find(groupUser.ApplicationUserId);
-                users.Add(user);
+                if (user != null)
+                {
+                    users.Add(user);
+                }
             }
             return users;
         }
@@ -354,7 +456,10 @@ namespace Identity2_Rbac.Models
             {
                 var user = await _db.Users
                     .FirstOrDefaultAsync(u => u.Id == groupUser.ApplicationUserId);
-                users.Add(user);
+                if (user != null)
+                {
+                    users.Add(user);
+                }
             }
             return users;
         }
