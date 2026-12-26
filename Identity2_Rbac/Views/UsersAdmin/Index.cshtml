@@ -57,10 +57,10 @@
                 @Html.DisplayFor(modelItem => item.SurName)
             </td>
             <td>
-                @Html.ActionLink("Edit", "Edit", new { id = item.Id }) |
-                @Html.ActionLink("Details", "Details", new { id = item.Id }) |
-                @Html.ActionLink("Delete", "Delete", new { id = item.Id }) |
-                @Html.ActionLink("Reset Password", "ForgotPassword", "Account", new { email = item.Email }, null)
+                @Html.ActionLink("Edit", "Edit", new { id = item.Id }, new { @class = "btn btn-xs btn-primary" })
+                @Html.ActionLink("Details", "Details", new { id = item.Id }, new { @class = "btn btn-xs btn-default" })
+                @Html.ActionLink("Delete", "Delete", new { id = item.Id }, new { @class = "btn btn-xs btn-danger" })
+                @Html.ActionLink("Reset Password", "ForgotPassword", "Account", new { email = item.Email }, new { @class = "btn btn-xs btn-default" })
             </td>
         </tr>
     }
