@@ -2,6 +2,8 @@
 
 Base per applicazioni ASP.NET MVC 5 con accesso basato sui ruoli (RBAC): utenti, ruoli e privilegi gestiti con ASP.NET Identity 2 su SQL Server.
 
+Esiste anche la versione per ASP.NET Core MVC su .NET 10 con Bootstrap 5: [IdentityRbacCore](https://github.com/gianjey/IdentityRbacCore).
+
 Un utente appartiene a uno o più **ruoli** (qui chiamati *gruppi*); ogni ruolo raccoglie dei **privilegi**; ogni azione di un controller dichiara quale privilegio serve per eseguirla.
 
 ![Modifica di un gruppo: si scelgono i privilegi che il gruppo concede](Doc/img/gruppo-modifica.png)
