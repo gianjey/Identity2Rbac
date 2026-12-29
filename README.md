@@ -1,40 +1,56 @@
 # Identity2Rbac
 
-Base per applicazioni ASP.NET MVC 5 con accesso basato sui ruoli (RBAC): utenti, ruoli e privilegi gestiti con ASP.NET Identity 2 su SQL Server.
+**English** | [Italiano](README.it.md)
 
-Esiste anche la versione per ASP.NET Core MVC su .NET 10 con Bootstrap 5: [IdentityRbacCore](https://github.com/gianjey/IdentityRbacCore).
+A base for ASP.NET MVC 5 applications with role-based access control (RBAC): users, roles and privileges managed with ASP.NET Identity 2 on SQL Server.
 
-Un utente appartiene a uno o più **ruoli** (qui chiamati *gruppi*); ogni ruolo raccoglie dei **privilegi**; ogni azione di un controller dichiara quale privilegio serve per eseguirla.
+The repository contains one Visual Studio solution with one web project: the pages to sign in and register, the administration pages for privileges, groups and users, and an example table (`Articolo`, "article") whose pages are protected by privileges. It also contains a script that tests the running site.
 
-![Modifica di un gruppo: si scelgono i privilegi che il gruppo concede](Doc/img/gruppo-modifica.png)
+A user belongs to one or more **roles** (called *groups* here); each role collects **privileges**; each controller action declares which privilege is needed to run it.
 
-## Come sono chiamate le cose
+![Editing a group: choosing the privileges the group grants](Doc/img/gruppo-modifica.png)
 
-ASP.NET Identity conosce solo utenti e "role". Il progetto usa i role di Identity come privilegi e aggiunge sopra il livello dei gruppi:
+## The versions of this project
 
-| Concetto | Nel codice e nel database | Esempio |
+The same application exists in five repositories. This is the first one; the others are rewrites on .NET 10.
+
+| Repository | Server | Interface |
 | --- | --- | --- |
-| Privilegio | Role di Identity, tabella `AspNetRoles` | `Articolo_Edit` |
-| Ruolo | Gruppo, tabella `ApplicationGroups` | `Redattori` |
-| Privilegi di un ruolo | `ApplicationGroupRoles` | `Redattori` → `Articolo_Read`, `Articolo_Create`, `Articolo_Edit` |
-| Ruoli di un utente | `ApplicationUserGroups` | Mario → `Redattori` |
-| Privilegi effettivi di un utente | `AspNetUserRoles`, calcolata dal programma | Mario → i tre privilegi sopra |
+| **Identity2Rbac** (this one) | ASP.NET MVC 5, .NET Framework 4.8 | Razor views, Bootstrap 3 |
+| [IdentityRbacCore](https://github.com/gianjey/IdentityRbacCore) | ASP.NET Core MVC, .NET 10 | Razor views, Bootstrap 5 |
+| [IdentityRbacAngular](https://github.com/gianjey/IdentityRbacAngular) | ASP.NET Core minimal API, .NET 10 | Angular client, Bootstrap 5 |
+| [IdentityRbacReact](https://github.com/gianjey/IdentityRbacReact) | ASP.NET Core minimal API, .NET 10 | React client, Bootstrap 5 |
+| [IdentityRbacVue](https://github.com/gianjey/IdentityRbacVue) | ASP.NET Core minimal API, .NET 10 | Vue client, Bootstrap 5 |
 
-![Schema del database](DB/ER.jpg)
+## How things are named
 
-`ApplicationGroupRoles` e `ApplicationUserGroups` hanno la chiave esterna solo verso il gruppo: l'integrità verso privilegi e utenti è garantita dal codice (vedi "Errori corretti").
+ASP.NET Identity only knows users and "roles". The project uses Identity roles as privileges and adds the level of groups on top:
 
-## Come funziona
+| Concept | In the code and in the database | Example |
+| --- | --- | --- |
+| Privilege | Identity role, table `AspNetRoles` | `Articolo_Edit` |
+| Role | Group, table `ApplicationGroups` | `Redattori` (editors) |
+| Privileges of a role | `ApplicationGroupRoles` | `Redattori` → `Articolo_Read`, `Articolo_Create`, `Articolo_Edit` |
+| Roles of a user | `ApplicationUserGroups` | Mario → `Redattori` |
+| Effective privileges of a user | `AspNetUserRoles`, computed by the program | Mario → the three privileges above |
 
-1. L'amministratore crea i privilegi (`RolesAdmin`), li raggruppa in gruppi (`GroupsAdmin`) e assegna i gruppi agli utenti (`UsersAdmin`).
-2. A ogni modifica `ApplicationGroupManager.RefreshUserGroupRoles` ricalcola i privilegi dell'utente: cancella le sue righe in `AspNetUserRoles` e inserisce l'unione dei privilegi di tutti i suoi gruppi. I privilegi quindi non si assegnano mai direttamente a un utente.
-3. I controller chiedono il privilegio con l'attributo `[Authorize(Roles = "...")]`:
+![Database diagram](DB/ER.jpg)
+
+`ApplicationGroupRoles` and `ApplicationUserGroups` have a foreign key only towards the group: integrity towards privileges and users is ensured by the code (see "Fixed errors").
+
+Users, privileges and groups have integer keys instead of the strings Identity uses by default.
+
+## How it works
+
+1. The administrator creates the privileges (`RolesAdmin`), collects them in groups (`GroupsAdmin`) and assigns the groups to the users (`UsersAdmin`).
+2. At every change `ApplicationGroupManager.RefreshUserGroupRoles` recomputes the privileges of the user: it deletes the user's rows in `AspNetUserRoles` and inserts the union of the privileges of all the user's groups. Privileges are therefore never assigned directly to a user.
+3. Controllers ask for the privilege with the `[Authorize(Roles = "...")]` attribute:
 
 ```csharp
 [Authorize]
 public class ArticoloController : Controller
 {
-    [Authorize(Roles = "Admin,Articolo_Read")]   // basta uno dei due privilegi
+    [Authorize(Roles = "Admin,Articolo_Read")]   // one of the two privileges is enough
     public async Task<ActionResult> Index(...)
 
     [Authorize(Roles = "Articolo_Edit")]
@@ -42,108 +58,127 @@ public class ArticoloController : Controller
 }
 ```
 
-4. `Identity2_Rbac.AuthorizeAttribute` (in `CustomAttribute/`) sostituisce quello di MVC: chi non ha fatto l'accesso viene mandato alla pagina di login, chi l'ha fatto ma non ha il privilegio riceve **403**.
-5. A ogni richiesta l'utente collegato e i suoi privilegi vengono riletti dal database (`Startup.Auth.cs`, `RefreshIdentityAsync`). Un privilegio tolto smette di valere subito, anche per chi è già collegato; un utente cancellato o che ha cambiato password viene scollegato dalle altre sessioni. L'intervallo si regola con `identityRefreshSeconds` in `Web.config` (0 = a ogni richiesta, costa qualche query in più per pagina).
+4. `Identity2_Rbac.AuthorizeAttribute` (in `CustomAttribute/`) replaces the MVC one: a visitor who is not signed in is sent to the login page, a signed-in user without the privilege gets **403**.
+5. At every request the signed-in user and their privileges are read again from the database (`Startup.Auth.cs`, `RefreshIdentityAsync`). A removed privilege stops working at once, also for users who are already signed in; a user who was deleted or changed password is signed out of the other sessions. The interval is set with `identityRefreshSeconds` in `Web.config` (0 = at every request, which costs a few more queries per page).
 
-Il menu mostra solo le voci permesse. Qui un utente del gruppo `Redattori`, senza le pagine di amministrazione:
+The menu shows only the allowed entries. Here a user of the `Redattori` group, without the administration pages:
 
-![Elenco degli articoli visto da un redattore](Doc/img/articoli-redattore.png)
+![List of articles as an editor sees it](Doc/img/articoli-redattore.png)
 
-### Proteggere un nuovo controller
+### Protecting a new controller
 
-1. Scegliere i nomi dei privilegi, ad esempio `Fattura_Read` e `Fattura_Edit`, e metterli negli attributi `[Authorize(Roles = "...")]` delle azioni.
-2. Creare gli stessi privilegi dalla pagina `RolesAdmin`.
-3. Aggiungerli a uno o più gruppi dalla pagina `GroupsAdmin`.
+1. Choose the names of the privileges, for example `Fattura_Read` and `Fattura_Edit`, and put them in the `[Authorize(Roles = "...")]` attributes of the actions.
+2. Create the same privileges from the `RolesAdmin` page.
+3. Add them to one or more groups from the `GroupsAdmin` page.
 
-## Le pagine di amministrazione
+## The administration pages
 
-Sono riservate a chi ha il privilegio `Admin`.
+They are reserved to users with the `Admin` privilege.
 
-| Privilegi | Gruppi |
+| Privileges | Groups |
 | --- | --- |
-| ![Elenco dei privilegi](Doc/img/privilegi.png) | ![Elenco dei gruppi](Doc/img/gruppi.png) |
+| ![List of privileges](Doc/img/privilegi.png) | ![List of groups](Doc/img/gruppi.png) |
 
-L'utente si modifica scegliendo i gruppi a cui appartiene:
+A user is edited by choosing the groups the user belongs to:
 
-![Modifica di un utente](Doc/img/utente-modifica.png)
+![Editing a user](Doc/img/utente-modifica.png)
 
-Tutti gli elenchi hanno ricerca, ordinamento per colonna e paginazione (`pageSize` in `Web.config`).
+All lists have search, sorting by column and paging (`pageSize` in `Web.config`).
 
-## Installazione
+## Project structure
 
-Serve Visual Studio 2022 con il carico di lavoro "Sviluppo ASP.NET e Web", .NET Framework 4.8 e SQL Server (anche LocalDB o Express). I pacchetti NuGet sono già nella cartella `packages`.
-
-1. Aprire `Identity2_Rbac.sln`.
-2. In `Identity2_Rbac/Web.config` controllare le **due** stringhe di connessione, `DefaultConnection` (Identity) ed `EntitiesRbac` (tabella di esempio): devono puntare allo stesso database. Il valore predefinito è `(localdb)\MSSQLLocalDB`, database `aspnet-Identity2_Rbac`.
-3. Avviare. Se il database non esiste, il primo accesso lo crea con:
-   - l'utente amministratore, nel gruppo `SuperAdmins` con il privilegio `Admin`;
-   - la tabella di esempio `Articolo`, i privilegi `Articolo_Create`, `Articolo_Read`, `Articolo_Edit`, `Articolo_Delete` e il gruppo `Users` che li possiede.
-
-In alternativa si può ripristinare `DB/aspnet-Identity2_Rbac-20160513053311.bak`.
-
-Nome utente e password dell'amministratore iniziale sono in `ApplicationDbInitializer` (`App_Start/IdentityConfig.cs`): vanno cambiati prima di pubblicare l'applicazione.
-
-![Pagina di accesso](Doc/img/login.png)
-
-### Posta
-
-La conferma dell'email e il cambio password inviano un link per posta. Il server SMTP si configura in `Web.config`, nella sezione `<system.net><mailSettings>` (c'è un esempio commentato). Senza configurazione non parte nessuna email e, solo per le richieste fatte dal computer locale, il link compare nella pagina: serve per provare l'applicazione in sviluppo.
-
-## Regole da conoscere
-
-- Password: almeno 8 caratteri con maiuscola, minuscola, cifra e simbolo.
-- Dopo 5 password sbagliate l'utente resta bloccato 5 minuti. L'amministratore iniziale ha il blocco disattivato.
-- Il privilegio `Admin` non si può rinominare né cancellare, e un amministratore non può cancellare il proprio utente.
-- L'amministratore con il solo privilegio `Admin` legge gli articoli ma non li crea né li modifica: per farlo deve stare anche nel gruppo `Users`.
-- Chi si registra da solo non ha gruppi, quindi nessun privilegio, finché un amministratore non glieli assegna.
-
-## Errori corretti
-
-Verifica del dicembre 2026. I primi 31 controlli falliti sul codice originale hanno portato a queste correzioni.
-
-| Errore | Correzione |
+| Path | Content |
 | --- | --- |
-| La pagina "password dimenticata" mostrava a chiunque il link per cambiare la password di un altro utente, amministratore compreso | Il link va solo nell'email; nella pagina compare solo in sviluppo |
-| Password SMTP scritta in `IdentityConfig.cs` | Configurazione in `Web.config`, nessuna password nel sorgente |
-| Un privilegio tolto restava valido fino a 30 minuti per chi era già collegato; un utente cancellato restava collegato | Utente e privilegi riletti a ogni richiesta |
-| Cancellando un privilegio restavano righe orfane in `ApplicationGroupRoles` | Il privilegio viene prima tolto da tutti i gruppi |
-| Il privilegio `Admin` si poteva cancellare o rinominare, e l'amministratore poteva cancellare se stesso: nessuno poteva più amministrare | Operazioni rifiutate |
-| Creazione di privilegi e utenti senza controllo anti-CSRF | Aggiunto `[ValidateAntiForgeryToken]` |
-| Gruppi senza nome o con nome doppio; un gruppo senza nome mandava in errore la modifica di tutti gli utenti | Nome obbligatorio e unico |
-| Errore 500 creando un utente con password debole o email già usata, o modificandolo con dati non validi; l'errore di Identity veniva ignorato | Il form viene riproposto con il messaggio |
-| Errore 500 su dettaglio, modifica o cancellazione di privilegi, gruppi, utenti e articoli inesistenti | Risposta 404 |
-| Errore 500 salvando un articolo senza titolo o testo, o troppo lunghi | Controllo dei campi |
-| Il blocco dopo 5 tentativi era configurato ma mai applicato | Attivato all'accesso |
-| Su un database nuovo mancava la tabella `Articolo` e la pagina degli articoli andava in errore | Creata al primo avvio insieme ai privilegi di esempio |
-| Il progetto puntava a .NET Framework 4.5, non più compilabile con Visual Studio 2022 | Portato a 4.8 |
+| `Identity2_Rbac.sln` | Visual Studio solution with the single project `Identity2_Rbac` |
+| `Identity2_Rbac/App_Start/IdentityConfig.cs` | User, role and sign-in managers, password rules, lockout, email service, creation of the initial data (`ApplicationDbInitializer`) |
+| `Identity2_Rbac/App_Start/Startup.Auth.cs` | Sign-in cookie and re-reading of user and privileges at every request |
+| `Identity2_Rbac/Models/` | Identity classes and groups (`IdentityModels.cs`), group logic (`ApplicationGroupManager.cs`, `ApplicationGroupStore.cs`), page models, and the EDMX model `ModelRbac.edmx` with its generated classes, used for `Articolo` |
+| `Identity2_Rbac/Controllers/`, `Views/` | Seven controllers with their Razor views: `Account`, `Manage`, `RolesAdmin`, `GroupsAdmin`, `UsersAdmin`, `Articolo`, `Home` |
+| `Identity2_Rbac/CustomAttribute/AuthorizeAttribute.cs` | The attribute that answers 403 |
+| `Identity2_Rbac/Utility/PagedListExtended.cs` | Paging of the lists |
+| `Identity2_Rbac/Web.config` | Connection strings, `pageSize`, `identityRefreshSeconds`, mail |
+| `packages/` | The NuGet packages the project uses |
+| `DB/` | Database diagram (`ER.jpg`) and a backup of the database from 2016 |
+| `Doc/` | PDF copy of the article the project starts from, the original notes of the project in Italian (`Leggimi.txt`) and the screenshots of this page |
+| `Test/prova_rbac.py` | Functional tests |
 
-## Prove
+Versions as stated in `packages.config`: ASP.NET MVC 5.2.3, ASP.NET Identity 2.2.4, Entity Framework 6.2.0, OWIN 4.2.3, Bootstrap 3.4.1, jQuery 3.7.1, PagedList.Mvc 4.5.0. Comments in the code and the messages of the test script are in Italian.
 
-`Test/prova_rbac.py` esegue 129 controlli contro il sito in esecuzione e verifica il risultato direttamente nel database con `sqlcmd`: accessi e 403 per ogni combinazione di privilegi, ricalcolo dei privilegi quando cambiano gruppi e utenti, cancellazioni senza righe orfane, registrazione, cambio password, blocco dell'utente, protezione anti-CSRF. Crea e cancella da solo i propri dati, tutti con nome che inizia per `zz`.
+## Installation
+
+Visual Studio 2022 with the "ASP.NET and web development" workload, .NET Framework 4.8 and SQL Server (LocalDB or Express are fine) are needed. The NuGet packages are already in the `packages` folder.
+
+1. Open `Identity2_Rbac.sln`.
+2. In `Identity2_Rbac/Web.config` check the **two** connection strings, `DefaultConnection` (Identity) and `EntitiesRbac` (example table): they must point to the same database. The default value is `(localdb)\MSSQLLocalDB`, database `aspnet-Identity2_Rbac`.
+3. Start the project (the project file sets IIS Express on `http://localhost:5992/`). If the database does not exist, the first access creates it with:
+   - the administrator user, in the `SuperAdmins` group with the `Admin` privilege;
+   - the example table `Articolo`, the privileges `Articolo_Create`, `Articolo_Read`, `Articolo_Edit`, `Articolo_Delete` and the `Users` group that owns them.
+
+As an alternative, `DB/aspnet-Identity2_Rbac-20160513053311.bak` can be restored.
+
+User name and password of the initial administrator are in `ApplicationDbInitializer` (`App_Start/IdentityConfig.cs`): they must be changed before publishing the application.
+
+![Login page](Doc/img/login.png)
+
+### Mail
+
+Email confirmation and password reset send a link by mail. The SMTP server is configured in `Web.config`, in the `<system.net><mailSettings>` section (there is a commented example). Without configuration no email is sent and, only for requests made from the local computer, the link appears in the page: this is for trying the application during development.
+
+## Rules to know
+
+- Password: at least 8 characters with uppercase, lowercase, digit and symbol.
+- After 5 wrong passwords the user stays locked out for 5 minutes. The initial administrator has lockout disabled.
+- The `Admin` privilege cannot be renamed or deleted, and an administrator cannot delete their own user.
+- An administrator with only the `Admin` privilege reads the articles but does not create or edit them: to do so the administrator must also be in the `Users` group.
+- Users who register by themselves have no groups, hence no privileges, until an administrator assigns them.
+
+## Fixed errors
+
+Review of December 2026. The first 31 checks that failed on the original code led to these fixes.
+
+| Error | Fix |
+| --- | --- |
+| The "forgot password" page showed anyone the link to change the password of another user, administrator included | The link goes only in the email; it appears in the page only during development |
+| SMTP password written in `IdentityConfig.cs` | Configuration in `Web.config`, no password in the source |
+| A removed privilege stayed valid up to 30 minutes for users already signed in; a deleted user stayed signed in | User and privileges read again at every request |
+| Deleting a privilege left orphan rows in `ApplicationGroupRoles` | The privilege is first removed from all groups |
+| The `Admin` privilege could be deleted or renamed, and the administrator could delete themselves: nobody could administer any more | Operations refused |
+| Creation of privileges and users without anti-CSRF check | `[ValidateAntiForgeryToken]` added |
+| Groups without a name or with a duplicate name; a group without a name broke the editing of all users | Name required and unique |
+| Error 500 when creating a user with a weak password or an email already in use, or editing a user with invalid data; the Identity error was ignored | The form is shown again with the message |
+| Error 500 on details, edit or delete of privileges, groups, users and articles that do not exist | 404 response |
+| Error 500 when saving an article without title or text, or with values too long | Field validation |
+| The lockout after 5 attempts was configured but never applied | Enabled at sign-in |
+| On a new database the `Articolo` table was missing and the articles page failed | Created at first start together with the example privileges |
+| The project targeted .NET Framework 4.5, which Visual Studio 2022 can no longer build | Moved to 4.8 |
+
+## Tests
+
+`Test/prova_rbac.py` runs 129 checks against the running site and verifies the result directly in the database with `sqlcmd`: access and 403 for every combination of privileges, recomputation of privileges when groups and users change, deletions without orphan rows, registration, password change, user lockout, anti-CSRF protection. It creates and deletes its own data, all with names starting with `zz`.
 
 ```
-set RBAC_ADMIN_USER=<email dell'amministratore>
-set RBAC_ADMIN_PW=<password dell'amministratore>
+set RBAC_ADMIN_USER=<administrator email>
+set RBAC_ADMIN_PW=<administrator password>
 python Test\prova_rbac.py http://localhost:5992 "(localdb)\MSSQLLocalDB" aspnet-Identity2_Rbac
 ```
 
-Serve Python 3 e `sqlcmd`. Lo script modifica il database indicato e, nella parte sul blocco dell'utente, azzera i tentativi falliti dell'utente di prova: va usato solo su un database di sviluppo.
+Python 3 and `sqlcmd` are needed. The script changes the given database and, in the part about user lockout, resets the failed attempts of the test user: it must be used only on a development database.
 
-Esito sul codice attuale, con IIS Express e SQL Server 2019 LocalDB: 129 controlli superati su 129, sia sul database ripristinato dal backup sia su un database creato da zero.
+Result on the current code, with IIS Express and SQL Server 2019 LocalDB: 129 checks passed out of 129, both on the database restored from the backup and on a database created from scratch.
 
-Non provati: SQL Server in edizione completa o Express, l'accesso con provider esterni (Google, Facebook…, disattivati in `Startup.Auth.cs`), l'invio reale delle email e la scomparsa del link per le richieste non locali.
+Not tested: SQL Server in full or Express edition, sign-in with external providers (Google, Facebook…, disabled in `Startup.Auth.cs`), actual sending of emails and the absence of the link for non-local requests.
 
-## Limiti noti
+## Known limits
 
-- Si può ancora restare senza amministratori togliendo il privilegio `Admin` dal gruppo `SuperAdmins`, oppure togliendo dal gruppo tutti gli utenti.
-- I nomi dei privilegi sono scritti negli attributi `[Authorize]`: rinominare un privilegio dal sito senza aggiornare il codice lo rende inutile.
-- Le cartelle `bin` e `obj` presenti nel repository contengono una compilazione vecchia: dopo aver scaricato il progetto va ricompilato.
+- It is still possible to end up without administrators by removing the `Admin` privilege from the `SuperAdmins` group, or by removing all users from the group.
+- The names of the privileges are written in the `[Authorize]` attributes: renaming a privilege from the site without updating the code makes it useless.
+- The `bin` and `obj` folders in the repository contain an old build: after downloading, the project must be rebuilt.
 
-## Riferimenti
+## References
 
-Il progetto parte da questi articoli:
+The project starts from these articles:
 
-- [ASP.NET Identity 2.0: Implementing Group-Based Permissions Management](http://johnatten.com/2014/08/10/asp-net-identity-2-0-implementing-group-based-permissions-management/) (copia in `Doc/`)
+- [ASP.NET Identity 2.0: Implementing Group-Based Permissions Management](http://johnatten.com/2014/08/10/asp-net-identity-2-0-implementing-group-based-permissions-management/) (copy in `Doc/`)
 - [ASP.NET Identity 2.0: Extending Identity Models and Using Integer Keys Instead of Strings](http://johnatten.com/2014/07/13/asp-net-identity-2-0-extending-identity-models-and-using-integer-keys-instead-of-strings/)
 - [TypecastException/AspNetIdentity2GroupPermissions](https://github.com/TypecastException/AspNetIdentity2GroupPermissions)
 - [Customizing profile information in ASP.NET Identity](https://blogs.msdn.microsoft.com/webdev/2013/10/16/customizing-profile-information-in-asp-net-identity-in-vs-2013-templates/)
